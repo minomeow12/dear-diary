@@ -14,6 +14,7 @@ this skill guides the coding agent through validating, testing, and deploying th
 
 ## required configuration
 
+- **project id:** `cloud-nguyen-evelynng`
 - **service name:** `dear-diary`
 - **region:** `us-west1`
 - **required environment variables & secret manager mappings:**
@@ -66,20 +67,20 @@ this skill guides the coding agent through validating, testing, and deploying th
 - verify `app/main.py` does not hardcode port numbers.
 
 ### step 7: verify google secret manager secrets
-- verify that the required secrets exist in google secret manager:
+- verify that the required secrets exist in google secret manager for project `cloud-nguyen-evelynng`:
   ```bash
-  gcloud secrets list --filter="name:(gemini-api-key OR spotify-client-id OR spotify-client-secret OR youtube-api-key)"
+  gcloud secrets list --project cloud-nguyen-evelynng --filter="name:(gemini-api-key OR spotify-client-id OR spotify-client-secret OR youtube-api-key)"
   ```
 - if any secret is missing, prompt the user for the value and create it (never commit or log secrets):
   ```bash
-  echo -n "<SECRET_VALUE>" | gcloud secrets create <SECRET_NAME> --data-file=-
+  echo -n "<SECRET_VALUE>" | gcloud secrets create <SECRET_NAME> --project cloud-nguyen-evelynng --data-file=-
   ```
 
 ### step 8: verify cloud run service account permissions
-- determine the cloud run runtime service account (default compute service account or dedicated service account).
+- determine the cloud run runtime service account in project `cloud-nguyen-evelynng`.
 - verify it holds the **secret manager secret accessor** (`roles/secretmanager.secretAccessor`) role:
   ```bash
-  gcloud projects add-iam-policy-binding $(gcloud config get-value project) \
+  gcloud projects add-iam-policy-binding cloud-nguyen-evelynng \
     --member="serviceAccount:<PROJECT_NUMBER>-compute@developer.gserviceaccount.com" \
     --role="roles/secretmanager.secretAccessor"
   ```
@@ -89,6 +90,7 @@ this skill guides the coding agent through validating, testing, and deploying th
 - once approved, deploy to cloud run injecting secrets via `--set-secrets`:
   ```bash
   gcloud run deploy dear-diary \
+    --project cloud-nguyen-evelynng \
     --source . \
     --region us-west1 \
     --allow-unauthenticated \

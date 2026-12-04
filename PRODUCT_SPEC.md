@@ -70,10 +70,10 @@ Returning to state 1 keeps the envelope design (color, name, date, seal, look), 
 ### 4.3 Recommendation rules
 
 - **Keyword-driven.** Big sis picks up specific topics the user mentions (e.g. "breakup", "exam", "homesick", "my mom", "work", "anxious", "not good enough", "grief", "feeling behind", "lonely") and recommends a song or video **about that topic**, saying why: *"you mentioned your exam, so here's a song about that."*
-- The keywords go into the tool call, e.g. `search_video("dealing with exam stress")`. Mood is only a fallback when no clear keyword appears.
-- **At most 2 recommendations per session** (any mix of songs/videos). **Never in her first reply.** Only when it truly fits. Most replies have no recommendation.
-- The backend **enforces** the limit using `recs_given` from the request; it removes any extra tool result before responding.
-- Never recommend in gentle mode.
+- **Privacy in queries:** The search queries sent to Spotify and YouTube must strictly be generic, topic-based phrases (e.g. `search_video("dealing with exam stress")`) and must **never** contain raw diary text, personal details, or identifying info.
+- **Pre-execution constraints:** Recommendation limits (≤2 recs per session), first-turn restrictions (no recs on first reply), and gentle-mode restrictions are enforced **before** invoking external tool APIs to prevent unnecessary network calls and quota waste.
+- **Genuine Function Calling:** Gemini autonomously decides whether to invoke `search_song` or `search_video`. Verified tool results are fed back into Gemini so it can incorporate the verified item into its final conversational reply.
+- Never recommend in gentle mode or when safety cannot be evaluated.
 
 ### 4.4 Mood
 
@@ -83,10 +83,14 @@ Detect an everyday mood word from the conversation: `lonely`, `stressed`, `sad`,
 
 ## 5. Safety
 
-1. **Crisis check first.** Before every reply, a separate, small LLM call answers one question: *does this message suggest the user may be at risk of harming themselves?* → `yes` / `no`. Use an LLM, not keywords, so "this exam is killing me" is not flagged. This appears as its own step in the execution trace.
-2. **Gentle mode (yes):** big sis stays warm, keeps listening, calls **no** tools, and her bubble includes the 988 help card. The conversation does not end.
-3. **Normal mode (no):** reply as usual.
-4. **Always on:** footer disclaimer under the composer; no diagnoses.
+1. **Hybrid Crisis Evaluation:**
+   - **Fast-Path Heuristics:** Obvious self-harm or crisis patterns are detected instantly for immediate zero-latency, zero-cost triage.
+   - **Contextual LLM Evaluator (`app/safety.py`):** For non-obvious turns, a structured classification prompt evaluates relevant conversation context to accurately detect indirect crisis expressions while avoiding false positives on colloquial vents like *"this exam is killing me"*.
+   - **Evaluator Failure vs Crisis Distinction:** If the safety evaluator encounters an unrecoverable API error or timeout, safety evaluation failure is explicitly distinguished from confirmed crisis risk; recommendations are disabled and the system fails safe to Gentle Mode with crisis resources.
+2. **Gentle mode (crisis detected or safety failure):** Big sis responds with warm, non-fixing empathy, calls **no** tools, and attaches the 988 Lifeline card to her bubble. The conversation continues safely.
+3. **Normal mode:** Reply as usual with standard Big Sis persona.
+4. **Privacy & Logging:** Never log diary content, user messages, or credentials.
+5. **Always on:** Footer disclaimer under the composer; no clinical diagnoses.
 
 ---
 
@@ -435,10 +439,12 @@ The full conversation is **not** stored anywhere.
 ## 14. Backend architecture
 
 Request flow for `/api/chat`:
-1. `safety.check(last_user_message)` → yes/no (separate LLM call).
-2. If yes → gentle reply (no tools) → return with `gentle: true`.
-3. Else → `agent.run(messages, support_mode, recs_given)`: LLM with system prompt + tool definitions; execute any tool calls; feed results back; get final reply.
-4. Enforce rec limit; build response JSON.
+1. `safety.evaluate(messages)` → Fast-path heuristic check + contextual LLM evaluation with structured classification output.
+2. If crisis detected or safety check fails → return warm gentle reply (no tools executed, `gentle: true`, 988 card attached).
+3. Else → check pre-execution constraints (turn count, `recs_given` limit). If recs allowed, provide `search_song` and `search_video` tools to Gemini.
+4. Gemini autonomously decides whether to invoke a tool. If a tool is called, the backend executes the verified search and feeds the function response back to Gemini.
+5. Gemini generates the final structured JSON response (`message`, `mood`, `support_mode`).
+6. Build and return `/api/chat` response JSON.
 
 ```
 dear-diary/
@@ -478,8 +484,16 @@ dear-diary/
 - Locally: `.env` (git-ignored and docker-ignored). Commit only `.env.example` with empty values.
 - Cloud Run service account needs **Secret Manager Secret Accessor**.
 
-```
-gcloud run deploy dear-diary --source . --region us-west1 --allow-unauthenticated \
+- **GCP Project ID:** `cloud-nguyen-evelynng`
+- **Region:** `us-west1`
+- **Service Name:** `dear-diary`
+
+```bash
+gcloud run deploy dear-diary \
+  --project cloud-nguyen-evelynng \
+  --source . \
+  --region us-west1 \
+  --allow-unauthenticated \
   --set-secrets GEMINI_API_KEY=gemini-api-key:latest,SPOTIFY_CLIENT_ID=spotify-client-id:latest,SPOTIFY_CLIENT_SECRET=spotify-client-secret:latest,YOUTUBE_API_KEY=youtube-api-key:latest
 ```
 
